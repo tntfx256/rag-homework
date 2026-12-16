@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@source "../node_modules/streamdown/dist/*.js";
+@theme {
+  --color-background: #f7f8fa;
+  --color-foreground: #171f2e;
+  --color-card: #ffffff;
+  --color-muted: #edf0f4;
+  --color-muted-foreground: #525e70;
+  --color-accent: #e9efff;
+  --color-accent-foreground: #173777;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #171f2e;
+  --color-primary: #294b99;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #edf0f4;
+  --color-secondary-foreground: #171f2e;
+  --color-border: #d5dae4;
+  --color-input: #d5dae4;
+  --color-ring: #4a69b6;
+  --color-destructive: #a7262d;
+}
+@layer base {
+ * { border-color: var(--color-border); }
+ body { @apply bg-background text-foreground antialiased; }
+}

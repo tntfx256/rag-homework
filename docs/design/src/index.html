@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAG Chat · UI review</title>
+<style>
+/*BUILD:tokens.css*/
+/*BUILD:components.css*/
+.top{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 16px;background:var(--ground);box-shadow:0 .5px 0 var(--edge)}
+.top h1{font-size:14px;margin-right:6px}
+.right{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+main{padding:20px 16px 64px;overflow:auto;max-height:calc(100vh - var(--top-height,48px))}
+main:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
+.stack{display:flex;flex-direction:column;gap:32px;zoom:var(--z,1)}
+.line{display:flex;align-items:flex-start;gap:32px;flex-wrap:nowrap;width:max-content}
+.board{display:flex;flex-direction:column;gap:9px;min-width:0}
+.board>label{font-size:13px;font-weight:600;color:var(--fg2);padding-left:2px}
+#sections{display:flex;flex-wrap:wrap;gap:6px}
+.dd{position:relative}
+.ddb{all:unset;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px 0 10px;border-radius:7px;color:var(--fg2);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.ddb{background:var(--hover);color:var(--fg)}
+.ddb:hover,.ddb[aria-expanded=true]{background:var(--sel)}
+.ddb:focus-visible,.ddm button:focus-visible,.nextprev button:focus-visible,.seg button:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+.ddm{position:absolute;z-index:60;top:calc(100% + 6px);left:0;box-sizing:border-box;width:min(262px,calc(100vw - 16px));max-height:min(70vh,560px);overflow:auto;padding:5px;border-radius:10px;background:var(--raise);box-shadow:0 0 0 .5px var(--edge),var(--shadow)}
+.ddm.submenu{position:fixed;z-index:61;top:0;left:0;max-height:calc(100vh - 16px)}
+.ddm .page-arrow{margin-left:auto;visibility:visible;color:inherit}
+.ddm button[aria-expanded=true]{background:var(--hover)}
+.ddm[hidden]{display:none}
+.ddm button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:4px 9px;border-radius:6px;cursor:pointer;font-size:13px}
+.ddm button:hover,.ddm button:focus-visible{background:var(--accent);color:var(--on)}
+.ddm button:hover .ic,.ddm button:focus-visible .ic{color:var(--on)}
+.ddm button .ic{visibility:hidden;color:var(--accent)}
+.ddm button[aria-checked=true] .ic{visibility:visible}
+.ddm small{margin-left:auto;font-size:12px;color:var(--fg3)}
+.ddm button:hover small,.ddm button:focus-visible small{color:var(--on)}
+.ddm hr{border:0;height:1px;background:var(--line);margin:4px 8px}
+.nextprev{display:inline-flex;gap:2px}
+.nextprev button{all:unset;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;color:var(--fg2);cursor:pointer}
+.nextprev button:hover{background:var(--hover);color:var(--fg)}
+</style>
+</head>
+<body>
+<header class="top">
+<h1 id="name"></h1>
+<nav id="sections" aria-label="Board selection"></nav>
+<div class="right">
+<div class="nextprev"><button id="prev" aria-label="Previous screen"></button><button id="next" aria-label="Next screen"></button></div>
+<div class="seg" id="zoom" role="group" aria-label="Board zoom"><button data-v="fit">Fit</button><button data-v="actual">100%</button></div>
+<div class="seg" id="theme" role="group" aria-label="Theme"><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+</div>
+</header>
+<main tabindex="0" aria-label="Design boards; scroll to view"><div class="stack" id="page"></div></main>
+<script>
+// Whatever goes wrong, say so on the page: a design must never fail as an empty window.
+function designFailed(why){const p=document.getElementById('page');if(p)p.innerHTML='<pre style="white-space:pre-wrap;padding:16px;border-radius:8px;background:#5a1e1e;color:#fff;font:13px ui-monospace,Menlo,monospace">This design failed to draw.\n\n'+String(why).replace(/</g,'&lt;')+'</pre>'}
+// A browser's note about a resize isn't a failure.
+addEventListener('error',e=>{if(!/ResizeObserver loop/.test(e.message||''))designFailed(e.message)});
+</script>
+<script>
+/*BUILD:components.js*/
+/*BUILD:screens.js*/
+const SECTIONS=APP.sections.map(([id,label])=>({id,label,screens:Pages[id]()}));
+document.getElementById('name').textContent=APP.name;
+const order=SECTIONS.flatMap(s=>s.screens.map(x=>[s.id,x.id]));
+const root=document.documentElement,page=document.getElementById('page'),nav=document.getElementById('sections');
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const params=new URLSearchParams(location.search);
+const validTheme=value=>value==='light'||value==='dark';
+const requestedTheme=params.get('theme'),savedTheme=store.get('hd-theme');
+let theme=validTheme(requestedTheme)?requestedTheme:validTheme(savedTheme)?savedTheme:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+let sec=order[0][0],scr=order[0][1];
+function route(){const [a,b]=location.hash.slice(1).split('/');const s=SECTIONS.find(x=>x.id===a);if(s){sec=a;scr=s.screens.some(x=>x.id===b)?b:s.screens[0].id}const hash='#'+sec+'/'+scr;if(location.hash!==hash)history.replaceState(null,'',hash)}
+const board=(cap,html)=>`<div class="board"><label>${cap}</label>${html}</div>`;
+function screenHTML(s){
+ if(s.spec)return `<div class="solo">${SpecCell(s.spec)}</div>`;
+ if(s.parts)return `<div class="sheetgrid">${s.parts.map(SpecCell).join('')}</div>`;
+ return `<div class="line">${s.mac?board('Desktop',s.mac):''}${s.phone&&APP.phone!==false?board('Phone',s.phone):''}</div>`;
+}
+const main=document.querySelector('main');
+const zoomControls=document.getElementById('zoom');
+let selectedZoom=null;
+function fit(){
+ const mode=selectedZoom || (main.clientWidth<900?'actual':'fit');
+ main.style.setProperty('--top-height',document.querySelector('.top').getBoundingClientRect().height+'px');
+ page.style.setProperty('--z',1);
+ if(mode==='fit'){
+  const width=Math.max(1,...Array.from(page.children,el=>el.scrollWidth));
+  page.style.setProperty('--z',Math.min(1,(main.clientWidth-32)/width));
+ }
+ for(const button of zoomControls.querySelectorAll('button')){
+  const active=button.dataset.v===mode;
+  button.classList.toggle('on',active);
+  button.setAttribute('aria-pressed',String(active));
+ }
+}
+zoomControls.onclick=e=>{
+ const button=e.target.closest('button');
+ if(!button)return;
+ selectedZoom=button.dataset.v;
+ fit();
+};
+function menus(){
+ const selected=SECTIONS.find(x=>x.id===sec),current=selected.screens.find(x=>x.id===scr);
+ const pages=SECTIONS.map((section,i)=>{
+  const rows=section.screens.map(board=>`<button role="menuitemradio" tabindex="-1" aria-checked="${section.id===sec&&board.id===scr}" data-s="${section.id}" data-x="${board.id}">${Icon('check',13)}<span>${board.label}</span></button>`).join('');
+  return `<div role="none"><button class="page-item" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="board-menu-${i}" data-s="${section.id}"><span>${section.label}</span><span class="page-arrow" aria-hidden="true">›</span></button><div class="ddm submenu" id="board-menu-${i}" role="menu" aria-label="${section.label}" hidden>${rows}</div></div>`;
+ }).join('');
+ nav.innerHTML=`<div class="dd"><button class="ddb" aria-label="Page: ${selected.label}, Board: ${current.label}" aria-haspopup="menu" aria-expanded="false">${selected.label} / ${current.label}${Icon('down',10)}</button><div class="ddm pages-menu" role="menu" aria-label="Pages" hidden>${pages}</div></div>`;
+}
+function closeSubmenu(){
+ nav.querySelectorAll('.submenu').forEach(menu=>menu.hidden=true);
+ nav.querySelectorAll('.page-item').forEach(item=>item.setAttribute('aria-expanded','false'));
+}
+function closeAll(){
+ clearTimeout(hoverTimer);
+ closeSubmenu();
+ const menu=nav.querySelector('.pages-menu'),trigger=nav.querySelector('.ddb');
+ if(menu)menu.hidden=true;
+ if(trigger)trigger.setAttribute('aria-expanded','false');
+}
+function openPages(){
+ const trigger=nav.querySelector('.ddb'),menu=nav.querySelector('.pages-menu');
+ menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+ menu.style.left='0px';
+ const rect=menu.getBoundingClientRect();
+ if(rect.right>innerWidth-8)menu.style.left=(innerWidth-8-rect.right)+'px';
+ (menu.querySelector(`.page-item[data-s="${sec}"]`)||menu.querySelector('.page-item')).focus();
+}
+function openBoards(item,focus=true){
+ closeSubmenu();
+ const menu=document.getElementById(item.getAttribute('aria-controls'));
+ menu.hidden=false;item.setAttribute('aria-expanded','true');
+ const parent=nav.querySelector('.pages-menu').getBoundingClientRect(),anchor=item.getBoundingClientRect();
+ const width=menu.getBoundingClientRect().width;
+ let left=parent.right+4;
+ if(left+width>innerWidth-8)left=parent.left-width-4;
+ if(left<8)left=Math.max(8,Math.min(parent.left,innerWidth-width-8));
+ menu.style.left=left+'px';
+ menu.style.top=Math.max(8,Math.min(anchor.top,innerHeight-menu.getBoundingClientRect().height-8))+'px';
+ if(focus)(menu.querySelector('[aria-checked="true"]')||menu.querySelector('button')).focus();
+}
+function draw(){
+ const s=SECTIONS.find(x=>x.id===sec);
+ page.innerHTML=screenHTML(s.screens.find(x=>x.id===scr));
+ menus();fit();
+ document.querySelectorAll('#theme button').forEach(b=>{const on=b.dataset.v===theme;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))});
+}
+function go(a,b,restoreFocus){sec=a;scr=b;history.replaceState(null,'','#'+a+'/'+b);draw();main.scrollTo(0,0);if(restoreFocus)nav.querySelector('.ddb').focus()}
+function step(d){const i=order.findIndex(([a,b])=>a===sec&&b===scr);const [a,b]=order[(i<0?0:i+d+order.length)%order.length];go(a,b)}
+nav.onclick=e=>{
+ const button=e.target.closest('button');
+ if(!button)return;
+ if(button.classList.contains('ddb')){
+  if(button.getAttribute('aria-expanded')==='true')closeAll();else openPages();
+ }else if(button.classList.contains('page-item')){
+  // A click opens the page's boards; it never closes boards that hover already opened.
+  clearTimeout(hoverTimer);
+  if(button.getAttribute('aria-expanded')!=='true')openBoards(button);
+ }else if(button.matches('[role="menuitemradio"]'))go(button.dataset.s,button.dataset.x,true);
+};
+// Hovering a page opens its boards, as menus do on the Mac and the web. Switching from an
+// open submenu waits a little longer, so a diagonal move toward it doesn't change pages,
+// and entering the submenu cancels the switch. Touch keeps tap-to-open.
+let hoverTimer;
+nav.addEventListener('pointerover',e=>{
+ if(e.pointerType==='touch')return;
+ if(e.target.closest('.submenu')){clearTimeout(hoverTimer);return}
+ const item=e.target.closest('.page-item');
+ if(!item||item.getAttribute('aria-expanded')==='true'){clearTimeout(hoverTimer);return}
+ clearTimeout(hoverTimer);
+ const switching=!!nav.querySelector('.page-item[aria-expanded="true"]');
+ hoverTimer=setTimeout(()=>{if(item.matches(':hover')&&!item.closest('[hidden]'))openBoards(item,false)},switching?250:100);
+});
+nav.onkeydown=e=>{
+ const item=e.target.closest('button'),submenu=e.target.closest('.submenu'),pages=e.target.closest('.pages-menu');
+ if(!item||!pages)return;
+ if(e.key==='Tab'){
+  e.preventDefault();
+  const trigger=nav.querySelector('.ddb');
+  const controls=[...document.querySelectorAll('.top button, main[tabindex]')].filter(control=>!control.closest('.ddm')&&!control.disabled);
+  const target=e.shiftKey?trigger:controls[controls.indexOf(trigger)+1];
+  closeAll();if(target)target.focus();return;
+ }
+ if(e.key==='Escape'||e.key==='ArrowLeft'){
+  e.preventDefault();
+  if(submenu){const parent=nav.querySelector(`[aria-controls="${submenu.id}"]`);closeSubmenu();parent.focus()}
+  else {closeAll();nav.querySelector('.ddb').focus()}
+  return;
+ }
+ if(!submenu&&item.classList.contains('page-item')&&(e.key==='ArrowRight'||e.key==='Enter'||e.key===' ')){
+  e.preventDefault();openBoards(item);return;
+ }
+ if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+  e.preventDefault();
+  const items=submenu?[...submenu.querySelectorAll('[role="menuitemradio"]')]:[...pages.querySelectorAll('.page-item')];
+  const index=items.indexOf(item);
+  const next=e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+  if(!submenu)closeSubmenu();
+  items[next].focus();items[next].scrollIntoView({block:'nearest'});
+ }
+};
+nav.addEventListener('focusout',e=>{
+ if(!nav.contains(e.relatedTarget))closeAll();
+});
+document.addEventListener('click',e=>{if(!nav.contains(e.target))closeAll()});
+document.addEventListener('keydown',e=>{
+ const main=document.querySelector('main');
+ if(main.scrollWidth>main.clientWidth||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+ if(e.target!==document.body&&e.target!==main)return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+  e.preventDefault();
+  step(e.key==='ArrowRight'?1:-1);
+ }
+});
+document.getElementById('prev').innerHTML=Icon('left',14);document.getElementById('next').innerHTML=Icon('right',14);
+document.getElementById('prev').onclick=()=>step(-1);document.getElementById('next').onclick=()=>step(1);
+document.getElementById('theme').onclick=e=>{const v=e.target.dataset.v;if(v){theme=v;root.dataset.theme=v;store.set('hd-theme',v);draw()}};
+root.dataset.theme=theme;route();addEventListener('resize',fit);addEventListener('hashchange',()=>{route();draw()});draw();
+</script>
+</body>
+</html>
